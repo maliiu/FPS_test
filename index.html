@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>练枪小点</title>
+<style>
+    html,body{height:100%;margin:0;font-family:system-ui,Segoe UI,Roboto,"Microsoft Yahei";-webkit-user-select:none;-ms-user-select:none;user-select:none}
+    body{display:flex;flex-direction:column;gap:12px;padding:12px;background:#f4f4f4;box-sizing:border-box}
+    .controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+    label{font-size:14px}
+    select,input[type="color"],input[type="number"]{height:32px}
+    button{height:34px;padding:0 12px;cursor:pointer}
+    #arena{flex:1;position:relative;overflow:hidden;border:1px solid #ccc;border-radius:6px;background:#fff}
+    .dot{
+        position:absolute;
+        border-radius:50%;
+        transform:translate(-50%,-50%);
+        box-shadow:0 0 8px rgba(0,0,0,0.2);
+        cursor:pointer;
+        touch-action:none;
+    }
+    .status{font-size:14px}
+    .small{font-size:13px;color:#444}
+    .progress{margin-top:4px;height:4px;background:#ddd;border-radius:2px;overflow:hidden}
+    .progress-bar{height:100%;background:#4CAF50;width:0%;transition:width 0.3s}
+</style>
+</head>
+<body>
+    <div class="controls">
+        <label>速度：
+            <select id="speed">
+                <option value="3000">低（3s）</option>
+                <option value="2000" selected>中（2s）</option>
+                <option value="1000">高（1s）</option>
+                <option value="500">快（0.5s）</option>
+            </select>
+        </label>
+        
+        <label>自定义持续时间(ms)：<input id="customDuration" type="number" min="100" max="10000" step="100" placeholder="自定义"></label>
+        <label>目标总数：<input id="totalTargets" type="number" min="1" max="1000" step="1" placeholder="不限制"></label>
+
+        <label>小球颜色：<input id="dotColor" type="color" value="#ff3b30"></label>
+        <label>界面颜色：<input id="bgColor" type="color" value="#ffffff"></label>
+
+        <button id="startBtn">开始</button>
+        <button id="stopBtn" disabled>停止</button>
+
+        <div class="status small" style="margin-left:12px">
+            分数：<span id="score">0</span>
+            <span id="targetInfo" style="margin-left:8px"></span>
+        </div>
+    </div>
+
+    <div class="progress">
+        <div class="progress-bar" id="progressBar"></div>
+    </div>
+
+    <div id="arena" aria-label="练枪区域"></div>
+
+<script>
+(function(){
+    const arena = document.getElementById('arena');
+    const startBtn = document.getElementById('startBtn');
+    const stopBtn = document.getElementById('stopBtn');
+    const speedSel = document.getElementById('speed');
+    const customDurationInput = document.getElementById('customDuration');
+    const totalTargetsInput = document.getElementById('totalTargets');
+    const dotColorInput = document.getElementById('dotColor');
+    const bgColorInput = document.getElementById('bgColor');
+    const scoreEl = document.getElementById('score');
+    const targetInfoEl = document.getElementById('targetInfo');
+    const progressBar = document.getElementById('progressBar');
+
+    let timeoutId = null;  // 修正1：初始化变量
+    let score = 0;
+    let totalTargets = 0;
+    let targetsHit = 0;
+    let isRunning = false;
+    const ORIGINAL_DIAMETER_CM = 4;
+    const DIAMETER_CM = ORIGINAL_DIAMETER_CM / 5;
+    let currentDot = null;  // 修正2：初始化变量
+
+    function cmToPx(cm){
+        const el = document.createElement('div');
+        el.style.width = cm + 'cm';
+        el.style.position = 'absolute';
+        document.body.appendChild(el);
+        const px = el.getBoundingClientRect().width;
+        document.body.removeChild(el);
+        return px;
+    }
+
+    const DIAMETER_PX = cmToPx(DIAMETER_CM);
+
+    function randomPosition(){
+        const rect = arena.getBoundingClientRect();
+        const width = rect.width;
+        const height = rect.height;
+        // 修正3：修复Math.max参数错误
+        const x = Math.random() * Math.max(0, width - DIAMETER_PX) + DIAMETER_PX/2;
+        const y = Math.random() * Math.max(0, height - DIAMETER_PX) + DIAMETER_PX/2;
+        return {x, y};
+    }
+
+    function placeDot(immediate=false){
+        removeDot();
+        const dot = document.createElement('div');
+        dot.className = 'dot';
+        dot.style.background = dotColorInput.value;
+        dot.style.width = DIAMETER_PX + 'px';
+        dot.style.height = DIAMETER_PX + 'px';
+        dot.setAttribute('role','button');
+        dot.setAttribute('aria-label','目标点');
+        const pos = randomPosition();
+        dot.style.left = pos.x + 'px';
+        dot.style.top = pos.y + 'px';
+
+        const hit = (e) => {
+            if (!isRunning) return;
+            e.stopPropagation();
+            if (!currentDot) return;
+            score += 1;
+            targetsHit += 1;
+            updateProgress();
+            scoreEl.textContent = score;
+            removeDot();
+            clearTimeout(timeoutId);
+            
+            if (totalTargets > 0 && targetsHit >= totalTargets) {
+                stop();
+                return;
+            }
+            
+            const duration = getSelectedDuration();
+            timeoutId = setTimeout(()=> {
+                placeDot();
+            }, duration);
+        };
+
+        dot.addEventListener('click', hit);
+        dot.addEventListener('touchstart', function(e){ e.preventDefault(); hit(e); }, {passive:false});
+
+        arena.appendChild(dot);
+        currentDot = dot;
+        if (!immediate){
+            dot.style.transform = 'translate(-50%,-50%) scale(0.9)';
+            dot.style.transition = 'transform 120ms ease';
+            requestAnimationFrame(()=> dot.style.transform = 'translate(-50%,-50%) scale(1)');
+        }
+    }
+
+    function removeDot(){
+        if (currentDot && currentDot.parentNode) currentDot.parentNode.removeChild(currentDot);
+        currentDot = null;  // 修正4：正确重置变量
+    }
+
+    function getSelectedDuration() {
+        const customValue = parseInt(customDurationInput.value, 10);
+        return !isNaN(customValue) ? customValue : parseInt(speedSel.value, 10) || 1000;
+    }
+
+    function updateProgress() {
+        if (totalTargets > 0) {
+            const progress = (targetsHit / totalTargets) * 100;
+            progressBar.style.width = progress + '%';
+            targetInfoEl.textContent = `${targetsHit}/${totalTargets}`;
+        } else {
+            progressBar.style.width = '0%';
+            targetInfoEl.textContent = '';
+        }
+    }
+
+    function start(){
+        totalTargets = parseInt(totalTargetsInput.value, 10);
+        if (isNaN(totalTargets) || totalTargets <= 0) {
+            totalTargets = 0;
+            targetInfoEl.textContent = '';
+        } else {
+            targetInfoEl.textContent = `0/${totalTargets}`;
+        }
+        
+        score = 0;
+        targetsHit = 0;
+        scoreEl.textContent = score;
+        updateProgress();
+        
+        startBtn.disabled = true;
+        stopBtn.disabled = false;
+        speedSel.disabled = true;
+        customDurationInput.disabled = true;
+        totalTargetsInput.disabled = true;
+        dotColorInput.disabled = true;
+        bgColorInput.disabled = true;
+        arena.style.background = bgColorInput.value;
+        clearTimeout(timeoutId);
+        timeoutId = null;  // 修正5：正确重置定时器
+        isRunning = true;
+        placeDot(true);
+    }
+
+    function stop(){
+        isRunning = false;
+        startBtn.disabled = false;
+        stopBtn.disabled = true;
+        speedSel.disabled = false;
+        customDurationInput.disabled = false;
+        totalTargetsInput.disabled = false;
+        dotColorInput.disabled = false;
+        bgColorInput.disabled = false;
+        clearTimeout(timeoutId);
+        timeoutId = null;  // 修正6：正确重置定时器
+        removeDot();
+    }
+
+    startBtn.addEventListener('click', start);
+    stopBtn.addEventListener('click', stop);
+
+    dotColorInput.addEventListener('input', ()=> {
+        if (currentDot) currentDot.style.background = dotColorInput.value;
+    });
+    bgColorInput.addEventListener('input', ()=> {
+        arena.style.background = bgColorInput.value;
+    });
+
+    window.addEventListener('resize', ()=> {
+        if (currentDot){
+            const rect = currentDot.getBoundingClientRect();
+            const arenaRect = arena.getBoundingClientRect();
+            let x = rect.left - arenaRect.left + rect.width/2;
+            let y = rect.top - arenaRect.top + rect.height/2;
+            x = Math.min(Math.max(x, DIAMETER_PX/2), arenaRect.width - DIAMETER_PX/2);
+            y = Math.min(Math.max(y, DIAMETER_PX/2), arenaRect.height - DIAMETER_PX/2);
+            currentDot.style.left = x + 'px';
+            currentDot.style.top = y + 'px';
+        }
+    });
+
+    arena.addEventListener('click', ()=> { /* no-op */ });
+    arena.style.background = bgColorInput.value;
+})();
+</script>
+</body>
+</html>
